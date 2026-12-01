@@ -29,6 +29,7 @@
             android:label="@string/title_activity_parkolohaz_data"
             android:theme="@style/Theme.PLD_ParkoloHaz"
             android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ReceiptActivity" android:exported="false" />
     </application>
 
 </manifest>

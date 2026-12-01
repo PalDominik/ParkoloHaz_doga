@@ -1,95 +1,118 @@
 package com.example.pld_parkolohaz
 
-import android.R
 import android.content.ContentValues
 import android.content.Context
+import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
-import android.icu.text.CaseMap
 
-data class Parkoltak(
-    val id: Int,
+data class ParkingRecord(
+    val id: Long,
     val plate: String,
-    val arrival_time: Int,
-    val departure_time: Int,
-    val fee: Int
+    val arrivalTime: Long,
+    val departureTime: Long?,
+    val fee: Int?
 )
 
+class ParkingDbHelper(context: Context) :
+    SQLiteOpenHelper(context, "parking.db", null, 1) {
 
-class Parkolohaz_data(context: Context) :
-    SQLiteOpenHelper(context,"parkolo.db",null,1) {
-
-    override fun onCreate(db: SQLiteDatabase?) {
-        db?.execSQL(
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
             """
-                CREATE TABLE parkolok (
-                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+            CREATE TABLE parking (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
                 plate TEXT NOT NULL,
-                arrival_time INT NOT NULL,
-                departure_time INT,
-                fee INT
-                )        
+                arrival_time INTEGER NOT NULL,
+                departure_time INTEGER,
+                fee INTEGER
+            )
             """.trimIndent()
         )
     }
 
-    override fun onUpgrade(db: SQLiteDatabase?, oldVersion: Int, newVersion: Int) {
-        db?.execSQL("DROP TABLE IF EXISTS parkolok")
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        db.execSQL("DROP TABLE IF EXISTS parking")
         onCreate(db)
     }
 
-    fun addNewCar(plate: String, arrival_time: Int, departure_time: Int, fee: Int) {
+    fun insertArrival(plate: String, arrivalTime: Long): Long {
         val values = ContentValues().apply {
             put("plate", plate)
-            put("arrival_time", arrival_time)
-            put("departure_time", departure_time)
-            put("fee", fee)
+            put("arrival_time", arrivalTime)
+            putNull("departure_time")
+            putNull("fee")
         }
-        writableDatabase.insert(
-            "parkolok", null, values
-        )
+        return writableDatabase.insert("parking", null, values)
     }
 
-    fun getAllParked(): List<Parkoltak> {
-        val cars = mutableListOf<Parkoltak>()
-        val cursor = readableDatabase.rawQuery(
-            "SELECT id, plate, arrival_time, departure_time, fee FROM parkolok ORDER BY id DESC",
-            null
-        )
-        cursor.use {
-            while (it.moveToNext()){
-                val car = Parkoltak(
-                    id = it.getInt(it.getColumnIndexOrThrow("id")),
-                    plate = it.getString(it.getColumnIndexOrThrow("plate")),
-                    arrival_time = it.getInt(it.getColumnIndexOrThrow("arrival_time")),
-                    departure_time = it.getInt((it.getColumnIndexOrThrow("departure_time"))),
-                    fee = it.getInt(it.getColumnIndexOrThrow("fee"))
-                )
-                cars.add(car)
-            }
-        }
-        return cars
+    fun isPlateActive(plate: String): Boolean {
+        readableDatabase.rawQuery(
+            "SELECT 1 FROM parking WHERE UPPER(plate) = UPPER(?) AND departure_time IS NULL",
+            arrayOf(plate)
+        ).use { return it.moveToFirst() }
     }
 
-    fun updateParking(id:Int, plate: String,arrival_time: Int,departure_time: Int,fee: Int)
-    {
+    fun countActive(): Int {
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM parking WHERE departure_time IS NULL", null
+        ).use {
+            return if (it.moveToFirst()) it.getInt(0) else 0
+        }
+    }
+
+    fun getActive(): List<ParkingRecord> = query(
+        "SELECT id, plate, arrival_time, departure_time, fee FROM parking " +
+                "WHERE departure_time IS NULL ORDER BY arrival_time DESC"
+    )
+
+    fun getHistory(): List<ParkingRecord> = query(
+        "SELECT id, plate, arrival_time, departure_time, fee FROM parking " +
+                "WHERE departure_time IS NOT NULL ORDER BY departure_time DESC"
+    )
+
+    fun registerDeparture(id: Long, departureTime: Long, fee: Int) {
         val values = ContentValues().apply {
-            put("plate", plate)
-            put("arrival_time", arrival_time)
-            put("departure_time", departure_time)
+            put("departure_time", departureTime)
             put("fee", fee)
         }
-        writableDatabase.update(
-            "parkolok",values,"id=?",
-            arrayOf(id.toString())
-        )
+        writableDatabase.update("parking", values, "id = ?", arrayOf(id.toString()))
     }
 
-    fun deleteFilms(id:Int)
-    {
+
+    fun deleteHistory(id: Long): Boolean =
         writableDatabase.delete(
-            "parkolok", "id=?",
+            "parking",
+            "id = ? AND departure_time IS NOT NULL",
             arrayOf(id.toString())
+        ) > 0
+
+
+    fun totalRevenue(): Long {
+        readableDatabase.rawQuery(
+            "SELECT COALESCE(SUM(fee), 0) FROM parking WHERE departure_time IS NOT NULL", null
+        ).use {
+            return if (it.moveToFirst()) it.getLong(0) else 0L
+        }
+    }
+
+    private fun query(sql: String): List<ParkingRecord> {
+        val list = mutableListOf<ParkingRecord>()
+        readableDatabase.rawQuery(sql, null).use { c ->
+            while (c.moveToNext()) list.add(c.toRecord())
+        }
+        return list
+    }
+
+    private fun Cursor.toRecord(): ParkingRecord {
+        val depIdx = getColumnIndexOrThrow("departure_time")
+        val feeIdx = getColumnIndexOrThrow("fee")
+        return ParkingRecord(
+            id = getLong(getColumnIndexOrThrow("id")),
+            plate = getString(getColumnIndexOrThrow("plate")),
+            arrivalTime = getLong(getColumnIndexOrThrow("arrival_time")),
+            departureTime = if (isNull(depIdx)) null else getLong(depIdx),
+            fee = if (isNull(feeIdx)) null else getInt(feeIdx)
         )
     }
 }
